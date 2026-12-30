@@ -1,58 +1,111 @@
 # Threadnote
 
-A local-first personal knowledge graph for connected Markdown notes. Write `[[a note title]]` anywhere in a note to create a directed connection. If the destination does not exist yet, Threadnote remembers the reference and resolves it when the destination is created.
+**A personal knowledge graph for Markdown notes.** Write `[[Serendipity]]` while an idea is still taking shape. When you give it a note of its own, Threadnote connects the two and shows you where the idea first appeared.
 
-![Threadnote showing a note with outgoing links and backlinks](docs/notebook.png)
+[Quick start](#quick-start) · [Two-minute demo](#two-minute-demo) · [Architecture](#architecture) · [API](#api) · [Tests and SDK](#tests-and-sdk)
 
-## Run on Windows
+## How to read the graph
 
-Install Python 3.12–3.14 and Node.js 22.12 or later with npm. Make sure `python` and `npm` are available in Command Prompt. Installation needs internet access. From the extracted project folder, run:
+Follow an arrow to see what a note **links to**. Follow it backward to see a **backlink**. Here’s the example notebook after you create *Serendipity* and add one manual link.
+
+```mermaid
+flowchart LR
+    Q("Open questions") -->|Resolved automatically| T("Serendipity")
+    F("Field notebook") --> L("Learning loops")
+    F --> G("Garden paths")
+    L --> S("Small experiments")
+    G --> S
+    S --> F
+    F -->|Manual link| T
+    classDef paper fill:#eff4e9,stroke:#40766b,color:#183d34
+    classDef focus fill:#ffebcd,stroke:#b85d32,color:#68301a,stroke-width:2px
+    class F,L,G,S,Q paper
+    class T focus
+```
+
+**Why does Serendipity have two backlinks?** Both *Open questions* and *Field notebook* point to it. Open *Serendipity* and you can return to either source, even if its own body is empty.
+
+<details>
+<summary><strong>See the notebook interface</strong> · Search, tags, outgoing links and backlinks</summary>
+
+![Field notebook showing two outgoing links and a backlink from Small experiments before the demo](docs/notebook.png)
+
+</details>
+
+## Quick start
+
+Use Windows Command Prompt with Git, Python 3.12–3.14 and Node.js 22.12+ with npm. The first setup downloads dependencies.
 
 ```bat
+git clone https://github.com/dev11062004/ThreadNote.git
+cd ThreadNote
 setupdev.bat
 runapplication.bat
 ```
 
-Open [the notebook](http://127.0.0.1:5173) or [Swagger UI](http://127.0.0.1:8000/docs). The launcher opens separate terminals for the API and frontend. Close both to stop. Setup creates a Python environment, installs the generated SDK, migrates SQLite, seeds an empty notebook and installs the locked frontend dependencies. Rerunning setup preserves existing notes.
+Already downloaded the ZIP? Extract it, open Command Prompt in the project folder and run the last two commands.
 
-## A two-minute walkthrough
+**[Open Threadnote](http://127.0.0.1:5173)** · [Swagger UI](http://127.0.0.1:8000/docs) · [Live graph JSON](http://127.0.0.1:8000/graph/)
 
-1. Open **Open questions**. Its reference to **Serendipity** is waiting for a destination. Select **Create “Serendipity”**, write a short definition, add the tag `#Learning`, and save.
-2. The new note now lists **Open questions** under **Backlinks**. Follow that backlink. The reference in the original body now opens **Serendipity**, even though the original note was created first.
-3. In **Field notebook**, use **Link this note to** to connect it to **Serendipity**. Open **Connection map** to see both incoming arrows. Select a node to read it.
-4. Filter the index by **learning**. Try a keyword that appears in a note body. Search and tag filters combine. A second notebook tab refreshes when the first tab saves a note or link.
+Setup installs the generated SDK and frontend packages, applies migrations and adds five examples to an empty notebook. Existing notes survive repeat setup. For later sessions, run `runapplication.bat` alone. Close both server windows to stop.
 
-## Design
+## Two-minute demo
 
-| Component | Implementation |
+Start with the five sample notes. These steps recreate the diagram above.
+
+| Step | Try it | What to look for |
+| --- | --- | --- |
+| 1 · Find a reference | Open **Open questions**. | The body mentions `[[Serendipity]]`. **Waiting for a note** offers to create it. |
+| 2 · Create the note | Select **Create “Serendipity”**, enter *A discovery made by chance*, add `#Learning` and save. | **Open questions** appears under **Backlinks**. Follow it to see the original reference turn into a clickable link. |
+| 3 · Add a second source | Open **Field notebook**, choose **Serendipity** under **Link this note to**, then select **Add link**. | **Connection map** now shows six notes and seven arrows. Select **Serendipity** to see both backlinks. |
+| 4 · Find it again | Filter by **learning** and search for `chance`. | The index narrows to **Serendipity**. The tag matches despite the capital letter and leading hash. |
+
+Open a second tab before saving a note or adding a link to see both tabs update together.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    UI["React notebook"] -->|Axios| API["FastAPI"]
+    SDK["Python SDK"] -->|HTTP| API
+    API -->|SQL| DB[("SQLite")]
+    API -.->|Exports| SPEC["OpenAPI schema"]
+    SPEC -.->|OpenAPI Generator CLI| SDK
+```
+
+Solid arrows show runtime requests. The dotted path shows how to rebuild the Python client from the same API contract that powers Swagger UI.
+
+| Where to look | Design decision |
 | --- | --- |
-| API | FastAPI with Pydantic request/response types and dependency-injected SQLite connections. Swagger UI at `/docs` and schema at `/openapi.json`. |
-| Storage | Alembic creates `notes`, `tags`, `note_tags`, `links`, and a small `pending_links` table indexed by normalized target title. `sample.db` contains the migrated, seeded example. The default working database is `threadnote.db`. Set `THREADNOTE_DB` to use a different file. |
-| Frontend | React, Axios, Markdown rendering, and an interactive Cytoscape graph. Vite proxies `/api` to the local backend. |
-| SDK | Python client generated by OpenAPI Generator CLI 7.17.0. The exported schema, generator metadata, package source, and regeneration command are included. |
+| [React interface](frontend/src/main.jsx) · [Cytoscape map](frontend/src/Map.jsx) | The reader and map use the same API. Select a node to open the note, or follow its links in the reader. Vite proxies `/api` to FastAPI. |
+| [FastAPI routes](backend/main.py) · [Request and response models](backend/models.py) | Pydantic validates input. A single write transaction creates the note, assigns tags, adds outgoing links and resolves earlier references. |
+| [SQLite migration](migrations/versions/001_notes.py) | Each directed link occupies one row. An index on the destination speeds up backlink queries. A unique pair and a self-link check enforce the rules in SQLite. |
+| [Seed data](seed_data.sql) · [Database connection](backend/db.py) | The working file is `threadnote.db`. Set `THREADNOTE_DB` to choose another path. The repository also includes a populated `sample.db`. |
 
-### Link and search semantics
+### What happens when the destination is missing?
 
-Each directed edge is stored once. Outgoing links query its source and backlinks query its destination. Following either list lets you traverse the graph. Opposite edges and longer cycles are valid. A composite primary key prevents duplicate edges, a check constraint prevents self-loops, and foreign keys cascade on deletion.
+When **Open questions** mentions **Serendipity**, the API stores the source ID and normalized title in `pending_links`. Creating **Serendipity** looks up that title in an index, inserts the matching edges and clears the waiting entries in the same transaction. This avoids rereading every note body on each save.
 
-Title matching uses Unicode normalization, case folding and whitespace normalization. Tags additionally drop leading hash signs. A repeated title reference creates a single edge. Duplicate note titles or explicit duplicate links return HTTP 409, self-links and invalid input return 422, and unknown note IDs return 404.
-
-Creating a note acquires a SQLite write transaction before looking up titles. Creating tags, inserting outgoing edges and fulfilling waiting references all commit together. The pending-title index avoids scanning old bodies as the notebook grows. Keyword search intentionally uses a literal substring scan for a personal notebook, including literal percent and underscore characters.
+Repeated mentions produce one edge. Two different notes can point to each other, and longer cycles are valid. The [backend tests](tests/test_notebook.py) also exercise two notes created concurrently that reference each other.
 
 ## API
 
-| Method and path | Purpose |
+Explore the [OpenAPI schema](openapi.json) or try a request in [Swagger UI](http://127.0.0.1:8000/docs) while the server is running.
+
+| Request | Result |
 | --- | --- |
-| `POST /notes/` | Send `{"title":"First idea","content":"See [[Second idea]].","tags":["Learning"]}`. Returns the new note with HTTP 201. |
-| `GET /notes/?tag=learning&keyword=idea` | List summaries, optionally filtering by exact normalized tag and title/body substring. |
-| `GET /notes/{note_id}` | Read content, tags, outgoing links, backlinks and waiting references. |
-| `PATCH /notes/{note_id}/link` | Send `{"target_id":2}` to add a directed link. |
-| `GET /tags/?prefix=le` | Suggest normalized tag names. |
-| `GET /graph/` | Return all nodes and directed edges, including isolated nodes. |
+| `POST /notes/` | Create a note with `{"title":"First idea","content":"See [[Second idea]].","tags":["Learning"]}`. Returns HTTP 201. |
+| `GET /notes/?tag=learning&keyword=idea` | Combine an exact normalized tag with a literal substring in the title or body. Both filters are optional. |
+| `GET /notes/{note_id}` | Read the body, tags, outgoing links, backlinks and unresolved titles. |
+| `PATCH /notes/{note_id}/link` | Add a directed link with `{"target_id":2}`. |
+| `GET /tags/?prefix=le` | Get tag suggestions such as `learning`. |
+| `GET /graph/` | Fetch all nodes and directed edges, including isolated notes. |
 
-## Verify
+Titles and tags use Unicode normalization, case folding and consistent spacing. Tags also drop leading hash signs. Missing notes return **404**, duplicate titles or explicit duplicate links return **409**, and invalid input or self-links return **422**.
 
-From Command Prompt in the project root:
+## Tests and SDK
+
+Run these from the project root after setup. The backend tests use fresh temporary SQLite databases. Only the SDK demo requires a running API.
 
 ```bat
 env\Scripts\python -m pytest -q
@@ -60,9 +113,12 @@ npm --prefix frontend run build
 env\Scripts\python -m scripts.sdk_demo
 ```
 
-The SDK demo needs the API running. Backend tests use temporary databases migrated from scratch. They cover title matching, forward references, cycles, backlinks, concurrency, duplicate and self-link rejection, filtering, suggestions, seeding, cascades and the OpenAPI contract.
+The [SDK demo](scripts/sdk_demo.py) prints the graph totals and each note’s outgoing and incoming link counts. On a fresh install, expect **5 notes, 5 directed links**. After the walkthrough, expect **6 notes, 7 directed links**.
 
-## Regenerate the SDK
+<details>
+<summary><strong>Regenerate the Python SDK</strong> · OpenAPI Generator CLI 7.17.0</summary>
+
+The [generation script](scripts/generate_sdk.py) exports the FastAPI schema locally and invokes the CLI. The bundled Java runtime is only needed for regeneration.
 
 ```bat
 env\Scripts\python -m pip install "openapi-generator-cli[jdk4py]==7.17.0"
@@ -70,4 +126,6 @@ env\Scripts\python -m scripts.generate_sdk
 env\Scripts\python -m pip install .\knowledge_sdk
 ```
 
-The script exports the FastAPI schema locally and invokes the official CLI's Python generator with the package name `knowledge_sdk`. The optional bundled Java runtime is needed only for regeneration. See `scripts/sdk_demo.py` for a runnable example and `knowledge_sdk/docs/` for generated API and model references.
+Browse the [generated API and model documentation](knowledge_sdk/docs/).
+
+</details>
