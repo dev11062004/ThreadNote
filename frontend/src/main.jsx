@@ -15,12 +15,36 @@ function failure(err) {
       : "Could not reach the notebook. Check that the API is running.";
 }
 
-function Composer({ tags, saved, cancel, initialTitle }) {
+function Composer({ saved, cancel, initialTitle }) {
   const [title, setTitle] = useState(initialTitle);
   const [content, setContent] = useState("");
   const [labels, setLabels] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [suggestions, setSuggestions] = useState([]);
+  const parts = labels.split(",");
+  const prefix = parts.at(-1).trim();
+  const chosen = parts.slice(0, -1).map((value) =>
+    value.normalize("NFKC").trim().replace(/^#+/, "").trim().toLowerCase(),
+  );
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const response = await api.get("/tags/", {
+          params: { prefix },
+          signal: controller.signal,
+        });
+        setSuggestions(response.data);
+      } catch (err) {
+        if (!controller.signal.aborted) setError(failure(err));
+      }
+    }, 120);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [prefix]);
   async function submit(e) {
     e.preventDefault();
     setBusy(true);
@@ -74,15 +98,8 @@ function Composer({ tags, saved, cancel, initialTitle }) {
         />
       </label>
       <div className="chips">
-        {tags
-          .filter(
-            (t) =>
-              !labels
-                .split(",")
-                .map((v) => v.trim())
-                .includes(t) &&
-              t.startsWith(labels.split(",").at(-1).trim().toLowerCase()),
-          )
+        {suggestions
+          .filter((t) => !chosen.includes(t))
           .slice(0, 8)
           .map((t) => (
             <button
@@ -415,7 +432,6 @@ function App() {
           {page === "write" ? (
             <Composer
               initialTitle={initialTitle}
-              tags={tags}
               cancel={() => setPage("read")}
               saved={(id) => {
                 setKeyword("");
